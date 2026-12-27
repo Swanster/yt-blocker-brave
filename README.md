@@ -1,0 +1,48 @@
+# TontonAman
+
+Ekstensi Manifest V3 untuk YouTube biasa di Brave desktop. Data setiap instalasi tersimpan di perangkat. Tidak perlu server lokal.
+
+## Instalasi
+
+1. Ekstrak `TontonAman.zip` ke folder tetap. Jika menggunakan proyek ini langsung, gunakan folder `dist`.
+2. Buka `brave://extensions`, aktifkan **Developer mode**, lalu pilih **Load unpacked**.
+3. Pilih folder yang berisi `manifest.json`. Sematkan ikon TontonAman di bilah Brave.
+4. Buka ikon ekstensi, buat profil anak dengan usia 1–17 tahun dan PIN orang tua 4–12 angka. Gunakan PIN yang unik dan simpan dengan aman. Aplikasi tidak menyediakan pemulihan PIN.
+5. Buka **Dashboard orang tua**. Sesuaikan **Filter tontonan** dan daftar aturan. Muat ulang tab YouTube yang sudah terbuka.
+6. Pilih **Kunci sekarang** sebelum anak memakai perangkat. Mode orang tua membuka akses tontonan di seluruh tab YouTube dalam profil Brave yang sama. Mode ini terkunci otomatis setelah sekitar 10 menit tanpa aktivitas kontrol orang tua atau saat sesi browser berakhir.
+
+## Konfigurasi JEV
+
+Buka **Koneksi JEV**, pilih **jev-1.13-free** dan biarkan kolom API key kosong, klik **Simpan koneksi** lalu **Tes koneksi tersimpan**. Pada versi Free, menyimpan kolom kosong menghapus key khusus Free dan mengaktifkan akses anonim. Jika tes menunjukkan HTTP 401, verifikasi model tersimpan dan versi ekstensi. Anda dapat memasukkan API key OpenCode secara opsional untuk model Free, simpan dan ulangi tes. Key model berbayar disimpan terpisah. Tes hanya mengirim data contoh. Model berbayar memerlukan API key OpenCode. Model awal `jev-1.13-free` bergantung pada ketersediaan penyedia. Pemilihan model berbayar harus dilakukan secara manual. Tes koneksi juga mengirim permintaan. Lihat [dokumentasi OpenCode](https://opencode.ai/docs/console/models/).
+
+Service worker mengirim judul, nama channel, cuplikan deskripsi yang tersedia, usia dan aturan AI ke `https://opencode.ai/inference/systemone/v1/systemone`. Jangan isi instruksi dengan informasi pribadi. API key disimpan lokal di profil Brave, tanpa enkripsi tambahan. PIN disimpan sebagai hasil PBKDF2 dengan salt acak. Jangan bagikan profil Brave atau file cadangan secara publik.
+
+Sebelum koneksi diaktifkan, hanya izin manual dan hasil aman yang masih cocok dapat membuka video. Jika JEV mengembalikan HTTP 402/429, permintaan otomatis dijeda lima menit. Gangguan lain memicu jeda 30 detik. Klik **Tes koneksi tersimpan** untuk mencoba kembali. Hasil aman dengan confidence di bawah 0,75 dianggap meragukan. Nilai tersebut merupakan ambang aplikasi dan bukan jaminan keamanan.
+
+## Pemakaian
+
+- Ganti profil di dashboard atau popup setelah memasukkan PIN. Setiap profil memiliki aturan sendiri. Pengaturan tema berada di bagian bawah menu dashboard.
+- Dalam mode orang tua, gunakan tombol di YouTube atau **Daftar aturan**. Gunakan @handle yang sama dengan tautan channel di YouTube. ID channel UC dan @handle merupakan kunci berbeda jika YouTube tidak menyediakan keduanya. Periksa aturan ketika nama handle berubah.
+- Urutan prioritas dimulai dengan izin sekali menonton, blokir manual video/channel, izin channel, blokir otomatis, kata kunci, cache dan penilaian JEV. Mengizinkan channel secara manual mengganti blokir channel sebelumnya. Blokir video manual tetap berlaku.
+- Secara bawaan, tiga pelanggaran di antara hingga lima video berbeda terakhir memblokir channel. Hasil meragukan dan gangguan API tidak dihitung. Hapus blokir otomatis lewat **Daftar aturan**. Video yang dinilai bermasalah masih bisa diblokir secara individual.
+- Ketika video ditahan, klik **Minta izin orang tua**, lalu masukkan PIN di popup ekstensi dan pilih **Izinkan sekali**. Jika popup tidak terbuka otomatis, klik ikon TontonAman. Izin berlaku di tab itu sampai video selesai, halaman dimuat ulang, navigasi berubah, atau profil diganti.
+- Pemeriksaan diprioritaskan untuk kartu dekat layar. Hasil disimpan berdasarkan profil, aturan, model dan metadata sehingga judul atau deskripsi yang berubah dapat memicu pemeriksaan baru. Riwayat lokal memuat hingga 2.000 aktivitas terbaru dari seluruh profil. Statistik merupakan catatan lokal, bukan laporan tagihan OpenCode.
+- Di **Cadangan JSON**, ekspor sebelum mengganti perangkat. Mode gabung menambahkan profil baru dan menggabungkan daftar untuk ID profil yang sama, dengan prioritas blokir. Mode ganti memerlukan konfirmasi dan menghapus riwayat lokal. PIN, kunci, cache dan sampel pelanggaran tidak ikut diekspor. Jangan menghapus ekstensi sebelum mencadangkan data.
+
+## Batas perlindungan
+
+Cakupan versi ini adalah www.youtube.com di Brave desktop. Aplikasi YouTube, embed situs lain, komentar dan live chat berada di luar cakupan. JEV menilai teks yang tersedia. Audio, gambar, dan isi video tidak dianalisis. Perubahan tata letak YouTube dapat menyebabkan konten terlewat atau tertahan, terutama Shorts dengan metadata terbatas. Pemeriksaan ekstensi bekerja di halaman, sehingga tidak menjamin pemblokiran sebelum setiap frame atau suara pertama. PIN tidak mengunci pengaturan browser. Gunakan pengawasan orang tua tambahan sesuai kebutuhan.
+
+## Pengembangan
+
+Gunakan Node.js 26, npm, dan Python 3 untuk pengemasan.
+
+```sh
+npm ci
+npm test
+npm run build
+npm run smoke
+npm run package
+```
+
+Tes Brave memakai Playwright Core dengan Brave di /usr/bin/brave dan profil sementara. Halaman YouTube dan respons JEV menggunakan data simulasi. Tidak perlu API key asli. Untuk pemeriksaan manual, coba setiap permukaan YouTube dengan profil uji, satu channel yang diizinkan, satu yang diblokir, navigasi berikutnya, Shorts dan tautan langsung. Periksa kembali dalam mode terkunci sebelum digunakan.

@@ -1,0 +1,45 @@
+html:not([data-ta-play]) video {
+  visibility: hidden !important;
+}
+:is(
+  ytd-rich-item-renderer,
+  ytd-video-renderer,
+  ytd-compact-video-renderer,
+  ytd-grid-video-renderer,
+  ytd-playlist-video-renderer,
+  ytd-reel-item-renderer,
+  yt-lockup-view-model,
+  ytm-shorts-lockup-view-model,
+  ytd-channel-renderer
+):not([data-ta-show]) {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+[data-ta-hidden] {
+  display: none !important;
+}
+[data-ta-tools] {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  font: 600 12px system-ui;
+  margin: 6px 0;
+  color: #264442;
+  background: #eef7f5;
+  padding: 7px;
+  border-radius: 12px;
+}
+[data-ta-tools] button {
+  border: none;
+  border-radius: 9px;
+  padding: 6px 10px;
+  background: #ffdce3;
+  color: #692238;
+  font: inherit;
+  cursor: pointer;
+}
+[data-ta-tools] button:last-child {
+  background: #a8e6cf;
+  color: #184e47;
+}

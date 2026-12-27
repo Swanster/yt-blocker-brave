@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "profiles": [
+    {
+      "id": "a34a741b-2bfe-4605-8ece-95de75645fa5",
+      "name": "Adik",
+      "age": 8,
+      "categories": [
+        "Konten dewasa",
+        "Kekerasan",
+        "Horor",
+        "Perjudian",
+        "Rokok dan narkoba",
+        "Bahasa kasar",
+        "Perundungan",
+        "Prank berbahaya",
+        "Toxic gaming",
+        "Brainrot"
+      ],
+      "instructions": "",
+      "keywords": [],
+      "threshold": 3,
+      "size": 5,
+      "block": [],
+      "allow": [],
+      "videos": [],
+      "auto": []
+    },
+    {
+      "id": "a0130c03-522d-458b-91fd-cb3d6f532eb6",
+      "name": "Kakak",
+      "age": 10,
+      "categories": [
+        "Konten dewasa",
+        "Kekerasan",
+        "Horor",
+        "Perjudian",
+        "Rokok dan narkoba",
+        "Bahasa kasar",
+        "Perundungan",
+        "Prank berbahaya",
+        "Toxic gaming",
+        "Brainrot"
+      ],
+      "instructions": "",
+      "keywords": [],
+      "threshold": 3,
+      "size": 5,
+      "block": [],
+      "allow": [],
+      "videos": [],
+      "auto": []
+    }
+  ]
+}
