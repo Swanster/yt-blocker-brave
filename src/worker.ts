@@ -7,11 +7,13 @@ import {
   models,
   cacheKey,
   interpret,
+  dailyTokens,
   validChannel,
   validVideo,
   type Profile,
   type Video,
   type Result,
+  type Tokens,
 } from './core'
 type Entry = Result & {
   at: number
@@ -130,6 +132,19 @@ async function verify(s: State, pin: string) {
 const isFree = (model: string) => model === 'jev-1.13-free'
 const apiKey = (s: State) => (isFree(s.model) ? s.freeKey : s.key)
 const configured = (s: State) => !!s.key || (isFree(s.model) && !!s.freeEnabled)
+async function tokensFor(
+  profileId: string,
+  usage?: Parameters<typeof dailyTokens>[2],
+) {
+  const key = 'tokens:' + profileId
+  const totals = dailyTokens(
+    (await storage.get(key))[key] as Tokens | undefined,
+    new Date().toDateString(),
+    usage,
+  )
+  if (usage) await storage.set({ [key]: totals })
+  return totals
+}
 async function view(s: State) {
   const open = await admin()
   const p = current(s)
@@ -144,7 +159,12 @@ async function view(s: State) {
     hasKey: !!apiKey(s),
     model: s.model,
     ...(open
-      ? { profiles: s.profiles, active: s.active, history: s.history }
+      ? {
+          profiles: s.profiles,
+          active: s.active,
+          history: s.history,
+          tokens: await tokensFor(s.active),
+        }
       : {}),
   }
 }
@@ -167,6 +187,7 @@ async function cache(key: string, value?: Result) {
 }
 async function jev(s: State, p: Profile, v: Video) {
   const key = apiKey(s)
+  const profileId = s.active
   const response = await fetch(
     'https://opencode.ai/inference/systemone/v1/systemone',
     {
@@ -218,7 +239,9 @@ async function jev(s: State, p: Profile, v: Video) {
         ? 'Batas kuota JEV'
         : 'JEV HTTP ' + response.status,
     )
-  return interpret(await response.json())
+  const body = await response.json()
+  if (body?.usage) await serial(() => tokensFor(profileId, body.usage))
+  return interpret(body)
 }
 const pending = new Map<string, Promise<Result>>()
 const queue: (() => void)[] = []

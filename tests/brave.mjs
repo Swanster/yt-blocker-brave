@@ -41,7 +41,9 @@ try {
       await page.getByRole('status').textContent(),
       'Koneksi berhasil',
     )
-    console.log('PASS Brave → JEV Free tanpa API key')
+    const { tokens } = await send('state')
+    assert.ok(tokens.input > 0 && tokens.output > 0)
+    console.log('PASS Brave → JEV Free tanpa API key', tokens)
   } else {
     const video = {
       id: 'ABC123abcd7',
@@ -65,9 +67,63 @@ try {
     const tile = yt.locator('ytd-rich-item-renderer')
     await tile.waitFor({ state: 'visible' })
     assert.ok((await send('login', { pin: '987654' })).admin)
-    await send('rule', { video, action: 'block' })
+    const blockButton = tile.getByRole('button', { name: 'Blokir video' })
+    await blockButton.waitFor()
+    await tile.evaluate((el) => {
+      const duplicate = el.cloneNode(true)
+      duplicate.querySelector('[data-ta-tools]').remove()
+      duplicate.removeAttribute('data-ta-show')
+      duplicate.id = 'duplicate'
+      el.after(duplicate)
+    })
+    const duplicate = yt.locator('#duplicate')
+    await duplicate.getByRole('button', { name: 'Blokir video' }).waitFor()
+    await blockButton.first().click()
+    await yt.waitForTimeout(350)
+    assert.equal(
+      await tile.first().isVisible(),
+      false,
+      'Kartu tetap hilang dalam mode orang tua',
+    )
+    await yt.waitForFunction(
+      () =>
+        document.querySelectorAll('ytd-rich-item-renderer[data-ta-hidden]')
+          .length === 2,
+    )
+    assert.equal((await send('state')).admin, true)
+    await duplicate.evaluate((el) => el.remove())
+    await send('rule', { video, action: 'removeVideo' })
+    await blockButton.waitFor()
+    await tile.evaluate((el) => {
+      for (const [id, channel] of [
+        ['ABC123abcd8', '@sains'],
+        ['ABC123abcd9', '@lain'],
+      ]) {
+        const card = el.cloneNode(true)
+        card.querySelector('[data-ta-tools]').remove()
+        card.removeAttribute('data-ta-show')
+        card.querySelector('#video-title').href = '/watch?v=' + id
+        card.querySelector('ytd-channel-name a').href = '/' + channel
+        el.parentElement.append(card)
+      }
+    })
+    const other = tile.nth(2).getByRole('button', { name: 'Blokir channel' })
+    await other.waitFor()
+    const previous = await other.elementHandle()
+    await tile.first().getByRole('button', { name: 'Blokir channel' }).click()
+    await yt.waitForFunction((el) => !el.isConnected, previous)
+    await other.waitFor()
+    await yt.waitForFunction(
+      () =>
+        document.querySelectorAll('ytd-rich-item-renderer[data-ta-hidden]')
+          .length === 2,
+    )
+    assert.equal(await tile.first().isVisible(), false)
+    assert.equal(await tile.nth(1).isVisible(), false)
+    assert.equal(await tile.nth(2).isVisible(), true)
+    assert.equal((await send('state')).admin, true)
     await send('lock')
-    await tile.waitFor({ state: 'hidden' })
+    await tile.first().waitFor({ state: 'hidden' })
 
     await send('login', { pin: '987654' })
     await send('rule', { action: 'allow', video })
@@ -91,7 +147,8 @@ try {
       .evaluate((el) => el.setAttribute('video-id', 'ABC123abcd7'))
     await yt.locator('html[data-ta-play]').waitFor()
     await send('login', { pin: '987654' })
-    await send('rule', { video, action: 'video' })
+    await yt.getByRole('button', { name: 'Blokir video' }).click()
+    await yt.locator('[data-ta-notice]').waitFor()
     await send('lock')
     await yt.locator('html[data-ta-play]').waitFor({ state: 'detached' })
     const current = () =>
@@ -134,7 +191,9 @@ try {
           )
         const { title } = JSON.parse(JSON.parse(opts.body).state)
         if (title === 'Kuota') return new Response('', { status: 429 })
+        self.successes = (self.successes || 0) + 1
         return Response.json({
+          usage: { input_tokens: 310, output_tokens: 31 },
           answers: {
             decision: {
               type: 'choice',
@@ -191,6 +250,14 @@ try {
     await yt.locator('html[data-ta-play]').waitFor()
     assert.equal(await sw.evaluate(() => self.calls), calls + 1)
     const unlocked = await send('login', { pin: '987654' })
+    const successes = await sw.evaluate(() => self.successes)
+    assert.equal(unlocked.tokens.input, successes * 310)
+    assert.equal(unlocked.tokens.output, successes * 31)
+    await page.reload()
+    const meter = page.getByRole('region', { name: 'Token JEV hari ini' })
+    await meter
+      .getByText((successes * 341).toLocaleString('id-ID'), { exact: true })
+      .waitFor()
     await send('edit', { profile: { ...unlocked.profiles[0], name: 'Kakak' } })
     await send('lock')
     await change('ABC123abcd9', 'Mars 2')
@@ -205,8 +272,6 @@ try {
     await change(video.id, 'Bumi')
     await yt.locator('html[data-ta-play]').waitFor()
     await send('login', { pin: '987654' })
-    await send('rule', { video, action: 'block' })
-    await send('lock')
     await yt.unrouteAll()
     await yt.route('https://www.youtube.com/**', (r) =>
       r.fulfill({
@@ -215,9 +280,15 @@ try {
       }),
     )
     await yt.goto('https://www.youtube.com/@sains')
+    await yt.getByRole('button', { name: 'Blokir channel' }).click()
     await yt.locator('[data-ta-notice]').waitFor()
+    await send('lock')
+    await yt.locator('[data-ta-notice]').waitFor()
+    await send('login', { pin: '987654' })
+    const second = await send('add', { name: 'Profil lain', age: 9 })
+    assert.equal(second.tokens.input + second.tokens.output, 0)
     console.log(
-      'PASS Brave MV3 • PIN • SPA • izin sekali • JEV simulasi • cache • blokir otomatis • kuota',
+      'PASS Brave MV3 • token JEV • PIN • SPA • izin sekali • JEV simulasi • cache • blokir otomatis • kuota',
     )
   }
 } finally {

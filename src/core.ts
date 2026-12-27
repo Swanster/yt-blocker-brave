@@ -22,7 +22,7 @@ export type Video = {
   description: string
 }
 export type Status = 'safe' | 'block' | 'hold'
-export type Result = { status: Status; reason: string }
+export type Result = { status: Status; reason: string; manualBlock?: boolean }
 type Sample = { id: string; blocked: boolean }
 export function profile(name: string, age: number) {
   return {
@@ -45,7 +45,7 @@ export type Profile = ReturnType<typeof profile>
 export function local(p: Profile, v: Video, once = false): Result | undefined {
   if (once) return { status: 'safe', reason: 'Izin sekali' }
   if (p.videos.includes(v.id) || p.block.includes(v.channel))
-    return { status: 'block', reason: 'Blokir manual' }
+    return { status: 'block', reason: 'Blokir manual', manualBlock: true }
   if (p.allow.includes(v.channel))
     return { status: 'safe', reason: 'Izin channel' }
   if (p.auto.includes(v.channel))
@@ -195,4 +195,19 @@ export function restore(data: any, existing: Profile[] = []) {
     )
   }
   return result
+}
+
+export type Tokens = { day: string; input: number; output: number }
+export function dailyTokens(
+  previous: Tokens | undefined,
+  day: string,
+  usage?: { input_tokens?: number; output_tokens?: number },
+): Tokens {
+  const count = (n = 0) => (Number.isSafeInteger(n) && n > 0 ? n : 0)
+  const today = previous?.day === day ? previous : { input: 0, output: 0 }
+  return {
+    day,
+    input: today.input + count(usage?.input_tokens),
+    output: today.output + count(usage?.output_tokens),
+  }
 }

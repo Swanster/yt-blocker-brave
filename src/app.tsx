@@ -19,7 +19,14 @@ import {
   Check,
   CloudOff,
 } from 'lucide-react'
-import { backup, categories, models, type Profile, type Video } from './core'
+import {
+  backup,
+  categories,
+  models,
+  type Profile,
+  type Video,
+  type Tokens,
+} from './core'
 import './style.css'
 const popup = location.search === '?popup'
 const pages = [
@@ -62,6 +69,7 @@ type View = {
   profiles: Profile[]
   active: string
   history: Entry[]
+  tokens: Tokens
 }
 type Context = { tab: number; token: string; video: Video; blocked: boolean }
 const send = (type: string, data = {}) =>
@@ -492,6 +500,28 @@ function App() {
                   </section>
                 ))}
               </div>
+              <section
+                className="panel mint flex flex-wrap items-center gap-4"
+                aria-label="Token JEV hari ini"
+              >
+                <span className="badge bg-white/60">
+                  <Sparkles />
+                </span>
+                <div className="grow">
+                  <strong>
+                    {(s.tokens.input + s.tokens.output).toLocaleString('id-ID')}
+                  </strong>
+                  <div>Token JEV hari ini</div>
+                </div>
+                <div className="flex flex-wrap gap-6">
+                  <div>
+                    Masuk <b>{s.tokens.input.toLocaleString('id-ID')}</b>
+                  </div>
+                  <div>
+                    Keluar <b>{s.tokens.output.toLocaleString('id-ID')}</b>
+                  </div>
+                </div>
+              </section>
               <div className="columns">
                 <section className="panel">
                   <h2>Aktivitas 7 hari</h2>

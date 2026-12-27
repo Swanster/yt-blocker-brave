@@ -8,6 +8,7 @@ import {
   restore,
   cacheKey,
   interpret,
+  dailyTokens,
 } from '../src/core.ts'
 const v = {
   id: 'ABC123abcd7',
@@ -95,6 +96,8 @@ test('channel yang diblokir ditolak tanpa metadata video', () => {
   const p = profile('A', 8)
   p.block = [v.channel]
   assert.equal(local(p, { ...v, id: '' })?.status, 'block')
+  assert.equal(local(p, v)?.manualBlock, true)
+  assert.equal(local(p, { ...v, id: '' })?.manualBlock, true)
 })
 test('JEV meragukan dan respons rusak ditahan', () => {
   assert.equal(
@@ -108,4 +111,25 @@ test('JEV meragukan dan respons rusak ditahan', () => {
   assert.throws(() =>
     interpret({ answers: { decision: { type: 'choice', choice: 'safe' } } }),
   )
+})
+test('token JEV terakumulasi per hari dan mengabaikan data tidak valid', () => {
+  const first = dailyTokens(undefined, 'hari-1', {
+    input_tokens: 310,
+    output_tokens: 31,
+  })
+  const total = dailyTokens(first, 'hari-1', {
+    input_tokens: 100,
+    output_tokens: 0,
+  })
+  assert.deepEqual(total, { day: 'hari-1', input: 410, output: 31 })
+  assert.deepEqual(dailyTokens(total, 'hari-1'), total)
+  assert.deepEqual(
+    dailyTokens(total, 'hari-1', { input_tokens: -1, output_tokens: '50' }),
+    total,
+  )
+  assert.deepEqual(dailyTokens(total, 'hari-2'), {
+    day: 'hari-2',
+    input: 0,
+    output: 0,
+  })
 })

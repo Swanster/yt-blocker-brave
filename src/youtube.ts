@@ -110,7 +110,7 @@ async function tile(el: HTMLElement) {
       },
       Math.max(1000, r.retry - Date.now() + 100),
     )
-  if (parentMode || r.status === 'safe') {
+  if ((parentMode && !r.manualBlock) || r.status === 'safe') {
     el.dataset.taShow = ''
     controls(el, v, r)
   } else el.dataset.taHidden = ''
@@ -218,7 +218,7 @@ async function watch(id: string) {
   if (!parentMode) notice(true)
   const r = await send('check', { video: v })
   if (key !== watchKey || id !== idFrom(location.href) || once) return
-  if (parentMode) {
+  if (parentMode && !r.manualBlock) {
     if (el) controls(el, v, r)
     permit(id)
   } else if (r.status === 'safe') permit(id)
@@ -267,7 +267,7 @@ function scan() {
           header.getAttribute('data-ta-channel') !== generation + channel
         )
           return
-        if (parentMode) controls(header, v, r)
+        if (parentMode && !r.manualBlock) controls(header, v, r)
         else if (r.status === 'block') {
           notice(false)
         }
