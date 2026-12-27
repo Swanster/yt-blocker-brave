@@ -192,7 +192,9 @@ try {
           tab: tab.id,
         }
       })
+    await yt.locator('[data-ta-notice="block"]').waitFor()
     const info = await current()
+    assert.equal(info.reason, 'Blokir manual')
     assert.ok(
       (
         await send('once', {
@@ -225,6 +227,50 @@ try {
       null,
       'Dashboard terbuka tidak mengizinkan video yang belum dinilai',
     )
+    await yt.locator('[data-ta-notice="hold"]').waitFor()
+    await send('edit', { profile: { keywords: ['horor'] } })
+    await send('lock')
+    const channelPage = await ctx.newPage()
+    await channelPage.route('https://www.youtube.com/**', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: '<yt-page-header-renderer>Sains</yt-page-header-renderer>',
+      }),
+    )
+    await channelPage.goto('https://www.youtube.com/@sains')
+    await channelPage.locator('[data-ta-manage]').waitFor()
+    const change = async (id, title) => {
+      await yt.evaluate(
+        ({ id, title }) => {
+          history.replaceState(null, '', '/watch?v=' + id)
+          document.querySelector('h1').textContent = title
+          document.querySelector('ytd-watch-flexy').setAttribute('video-id', id)
+        },
+        { id, title },
+      )
+      await yt.waitForTimeout(300)
+    }
+    await change('ABC123abcd1', 'Horor 1')
+    await yt.locator('[data-ta-notice="block"]').waitFor()
+    await change('ABC123abcd1', 'Horor 1 lagi')
+    await change('ABC123abcd2', 'Horor 2')
+    await change(video.id, 'Bumi')
+    await yt.locator('[data-ta-notice="hold"]').waitFor()
+    await change('ABC123abcd3', 'Horor 3')
+    await channelPage.locator('[data-ta-notice="block"]').waitFor()
+    await change(video.id, 'Bumi')
+    await yt.locator('[data-ta-notice="block"]').waitFor()
+    assert.equal(await yt.locator('html').getAttribute('data-ta-play'), null)
+    const offline = await send('login', { pin: '987654' })
+    assert.deepEqual(offline.profiles[0].auto, ['@sains'])
+    assert.equal(offline.usage.requests, 0)
+    assert.equal(
+      offline.history.filter((h) => h.reason === 'Kata kunci').length,
+      3,
+    )
+    await channelPage.close()
+    await send('rule', { video, action: 'remove' })
+    await send('edit', { profile: { keywords: [] } })
     await sw.evaluate(() => {
       self.calls = 0
       self.fetch = async (_, opts) => {
@@ -237,6 +283,10 @@ try {
             { status: 401 },
           )
         const { title } = JSON.parse(JSON.parse(opts.body).state)
+        if (title === 'Mars')
+          await new Promise((resolve) => {
+            self.finishCheck = resolve
+          })
         if (title === 'Kuota') return new Response('', { status: 429 })
         self.successes = (self.successes || 0) + 1
         return Response.json({
@@ -307,22 +357,17 @@ try {
     assert.equal(await sw.evaluate(() => self.auth), null)
     await send('rule', { video, action: 'remove' })
     await send('lock')
-    const change = async (id, title) => {
-      await yt.evaluate(
-        ({ id, title }) => {
-          history.replaceState(null, '', '/watch?v=' + id)
-          document.querySelector('h1').textContent = title
-          document.querySelector('ytd-watch-flexy').setAttribute('video-id', id)
-        },
-        { id, title },
-      )
-      await yt.waitForTimeout(300)
-    }
     await change(video.id, 'Bumi')
     await yt.locator('html[data-ta-play]').waitFor()
     assert.equal(await sw.evaluate(() => self.auth), null)
     const calls = await sw.evaluate(() => self.calls)
     await change('ABC123abcd8', 'Mars')
+    await yt.locator('[data-ta-notice="checking"]').waitFor()
+    assert.equal((await current()).reason, undefined)
+    assert.equal(await yt.locator('html').getAttribute('data-ta-play'), null)
+    await sw.evaluate(() => self.finishCheck())
+    await yt.locator('[data-ta-notice="block"]').waitFor()
+    assert.equal((await current()).reason, 'JEV · Tidak sesuai aturan')
     await change(video.id, 'Bumi')
     await yt.locator('html[data-ta-play]').waitFor()
     assert.equal(await sw.evaluate(() => self.calls), calls + 1)

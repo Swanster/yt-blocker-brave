@@ -13,6 +13,7 @@ let canManage = false,
   token = crypto.randomUUID(),
   once = false
 let currentVideo: Video | undefined,
+  reason: string | undefined,
   playing = '',
   lastUrl = '',
   watchKey = '',
@@ -136,6 +137,7 @@ const observer = new IntersectionObserver(
 )
 function stop() {
   playing = ''
+  reason = undefined
   root()?.removeAttribute('data-ta-play')
   document.querySelectorAll('video').forEach((v) => {
     if (!v.paused) v.pause()
@@ -152,15 +154,16 @@ function reset() {
 }
 function permit(id: string) {
   playing = id
+  reason = undefined
   root().dataset.taPlay = ''
   overlay?.remove()
   overlay = undefined
 }
-function notice(waiting: boolean) {
+function notice(status: 'checking' | 'hold' | 'block') {
   if (!document.body) return
   overlay?.remove()
   overlay = document.createElement('div')
-  overlay.dataset.taNotice = ''
+  overlay.dataset.taNotice = status
   overlay.style.cssText =
     'position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;background:' +
     (theme === 'dark' ||
@@ -170,29 +173,28 @@ function notice(waiting: boolean) {
   const shadow = overlay.attachShadow({ mode: 'closed' })
   const style = document.createElement('style')
   style.textContent =
-    'main{font:16px system-ui;text-align:center;color:#153f39;background:white;padding:48px;border-radius:32px;box-shadow:0 20px 80px #17363313}b{font-size:54px}button,a{display:block;border:0;background:#a8e6cf;color:inherit;font:600 15px system-ui;padding:14px;border-radius:14px;cursor:pointer;text-decoration:none}button{width:100%;margin-top:8px;background:#eee7ff}'
+    'main{font:16px system-ui;text-align:center;color:#153f39;background:white;padding:48px;border-radius:32px;box-shadow:0 20px 80px #17363313}b{font-size:54px}a{display:block;background:#a8e6cf;color:inherit;font:600 15px system-ui;padding:14px;border-radius:14px;text-decoration:none}'
   const main = document.createElement('main')
   const icon = document.createElement('b')
   icon.textContent = '🐼'
   const heading = document.createElement('h2')
-  heading.textContent = waiting
-    ? 'Sedang memeriksa video…'
-    : currentVideo
-      ? 'Video ini belum bisa ditonton'
-      : 'Channel ini belum bisa dibuka'
+  heading.textContent =
+    status === 'checking'
+      ? 'Sedang memeriksa video…'
+      : status === 'hold'
+        ? 'Video ini belum bisa ditonton'
+        : currentVideo
+          ? 'Video ini diblokir'
+          : 'Channel ini diblokir'
   const msg = document.createElement('p')
-  msg.textContent = 'Yuk, cari video menarik lainnya!'
+  msg.textContent =
+    status === 'checking'
+      ? 'Tunggu sebentar, ya.'
+      : 'Yuk, pilih tontonan lain di beranda.'
   const home = document.createElement('a')
   home.href = '/'
   home.textContent = 'Kembali ke Beranda'
-  const button = document.createElement('button')
-  button.textContent = 'Minta izin orang tua'
-  button.onclick = async () => {
-    const res = await send('request')
-    if (res.error)
-      msg.textContent = 'Buka ikon TontonAman di Brave untuk meminta izin.'
-  }
-  main.append(icon, heading, msg, home, button)
+  main.append(icon, heading, msg, home)
   shadow.append(style, main)
   document.body.append(overlay)
 }
@@ -227,14 +229,15 @@ async function watch(id: string) {
   if (key === watchKey) return
   watchKey = key
   stop()
-  notice(true)
+  notice('checking')
   const r = await send('check', { video: v })
   if (key !== watchKey || id !== idFrom(location.href) || once) return
   if (r.status === 'safe') {
     if (el) controls(el, v, r)
     permit(id)
   } else {
-    notice(false)
+    reason = r.reason || 'Pemeriksaan gagal'
+    notice(r.status === 'block' ? 'block' : 'hold')
     if (r.retry && overlay) overlay.dataset.retry = String(r.retry)
   }
 }
@@ -278,7 +281,7 @@ function scan() {
           header.getAttribute('data-ta-channel') !== generation + channel
         )
           return
-        if (r.status === 'block') notice(false)
+        if (r.status === 'block') notice('block')
         else controls(header, v, r)
       })
     }
@@ -337,9 +340,16 @@ chrome.runtime.onMessage.addListener((m, _, reply) => {
       stop()
       schedule()
     }
+    const header = document.querySelector('[data-ta-channel]')
+    if (
+      header &&
+      header.getAttribute('data-ta-channel') === generation + m.channel
+    ) {
+      header.removeAttribute('data-ta-channel')
+      schedule()
+    }
   } else if (m.type === 'refresh') void refresh()
-  if (m.type === 'current')
-    reply({ video: currentVideo, token, blocked: !playing })
+  if (m.type === 'current') reply({ video: currentVideo, token, reason })
   if (m.type === 'once') {
     const ok =
       m.active === active &&

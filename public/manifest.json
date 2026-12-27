@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "TontonAman",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "Atur tontonan YouTube keluarga dengan profil anak, daftar channel dan filter JEV.",
   "permissions": ["storage"],
   "host_permissions": ["https://www.youtube.com/*", "https://opencode.ai/*"],

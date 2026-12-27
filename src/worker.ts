@@ -1,6 +1,7 @@
 import {
   profile,
   local,
+  keywordBlock,
   record,
   restore,
   backup,
@@ -336,17 +337,17 @@ function log(s: State, p: Profile, v: Video, r: Result, source: string) {
 async function assess(s: State, v: Video) {
   const p = current(s)
   if (!p) return hold('Siapkan profil terlebih dahulu')
-  const key = cacheKey(p, v, s.model)
   const direct = local(p, v)
-  if (direct) return direct
+  if (direct && (direct !== keywordBlock || !v.channel)) return direct
+  const key = cacheKey(p, v, s.model)
   const workKey = revision + ':' + key
   const existing = pending.get(workKey)
   if (existing) return existing
   const start = revision
   const work = (async () => {
     if (start !== revision) return hold('Aturan berubah')
-    const hit = await cache(key)
-    let result = hit
+    const hit = direct ? undefined : await cache(key)
+    let result = direct ?? hit
     if (!result) {
       if (!configured(s)) return hold(s.api)
       if (Date.now() < s.retry) return { ...hold(s.api), retry: s.retry }
@@ -378,9 +379,14 @@ async function assess(s: State, v: Video) {
       if (start !== revision) return hold('Aturan berubah')
       const live = current(state)
       const override = local(live, v)
-      if (override) return override
+      if (override && override !== direct) return override
+      if (
+        direct &&
+        live.samples[v.channel]?.some((row) => row.id === v.id && row.blocked)
+      )
+        return direct
       const before = live.auto.length
-      if (!hit) {
+      if (!direct && !hit) {
         if (state.retry <= Date.now()) {
           state.api = 'Terhubung'
           state.retry = 0
@@ -388,7 +394,7 @@ async function assess(s: State, v: Video) {
         if (verdict.status !== 'hold') await cache(key, verdict)
       }
       record(live, v, verdict.status, !!hit)
-      log(state, live, v, verdict, hit ? 'Cache' : 'JEV')
+      log(state, live, v, verdict, direct ? 'Lokal' : hit ? 'Cache' : 'JEV')
       await save(state, live.auto.length !== before ? v.channel : false)
       return local(live, v) ?? verdict
     })
@@ -430,10 +436,6 @@ async function handle(m: any, sender: chrome.runtime.MessageSender) {
     }
     if (m.type === 'mode')
       return { admin: await admin(), active: s.active, theme: s.theme }
-    if (m.type === 'request') {
-      await chrome.action.openPopup()
-      return {}
-    }
     if (m.type !== 'rule') throw Error('Akses ditolak')
   }
   if (m.type === 'state') return view(s)

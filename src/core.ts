@@ -23,6 +23,7 @@ export type Video = {
 }
 export type Status = 'safe' | 'block' | 'hold'
 export type Result = { status: Status; reason: string }
+export const keywordBlock: Result = { status: 'block', reason: 'Kata kunci' }
 type Sample = { id: string; blocked: boolean }
 export function profile(name: string, age: number) {
   return {
@@ -51,8 +52,7 @@ export function local(p: Profile, v: Video, once = false): Result | undefined {
   if (p.auto.includes(v.channel))
     return { status: 'block', reason: 'Blokir otomatis' }
   const text = [v.title, v.name, v.description].join(' ').toLowerCase()
-  if (p.keywords.some((k) => text.includes(k.toLowerCase())))
-    return { status: 'block', reason: 'Kata kunci' }
+  if (p.keywords.some((k) => text.includes(k.toLowerCase()))) return keywordBlock
   if (!v.id || !v.channel || !v.title.trim())
     return { status: 'hold', reason: 'Metadata belum lengkap' }
 }

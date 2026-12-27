@@ -77,7 +77,7 @@ type View = {
   usage: Usage
   stop?: { reason: string; retry: number }
 }
-type Context = { tab: number; token: string; video: Video; blocked: boolean }
+type Context = { tab: number; token: string; video: Video; reason?: string }
 const send = (type: string, data = {}) =>
   chrome.runtime.sendMessage({ type, ...data })
 const brand = (
@@ -235,7 +235,7 @@ function App() {
       Dashboard orang tua <ArrowUpRight />
     </button>
   )
-  const approval = ctx?.blocked && (
+  const approval = ctx?.reason && (
     <form
       className="stack"
       onSubmit={form((f) =>
@@ -248,6 +248,7 @@ function App() {
       )}
     >
       <b>Izin sekali untuk {ctx.video.title || ctx.video.id}</b>
+      <p>{ctx.reason}</p>
       {pin}
       <button>Izinkan sekali</button>
     </form>
@@ -694,6 +695,12 @@ function App() {
                 {num('Usia', 'age', p.age, 17)}
               </div>
               <h2>Kategori yang diblokir JEV</h2>
+              {!s.configured && (
+                <p className="note">
+                  JEV belum diatur. Aturan lokal tetap berlaku. Video yang perlu
+                  penilaian JEV akan ditahan.
+                </p>
+              )}
               <div className="stats">
                 {categories.map((x) => (
                   <label className="check" key={x}>
@@ -720,6 +727,12 @@ function App() {
                   placeholder="Contoh, izinkan game edukatif tanpa bahasa kasar."
                 />
               </label>
+              <h2>Blokir channel otomatis</h2>
+              <p>
+                Setiap video yang diblokir oleh kata kunci lokal atau JEV
+                dihitung satu kali. Video yang belum bisa dinilai tidak
+                dihitung.
+              </p>
               <div className="columns">
                 {num(
                   'Blokir setelah pelanggaran',
