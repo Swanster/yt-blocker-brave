@@ -22,7 +22,7 @@ export type Video = {
   description: string
 }
 export type Status = 'safe' | 'block' | 'hold'
-export type Result = { status: Status; reason: string; manualBlock?: boolean }
+export type Result = { status: Status; reason: string }
 type Sample = { id: string; blocked: boolean }
 export function profile(name: string, age: number) {
   return {
@@ -45,7 +45,7 @@ export type Profile = ReturnType<typeof profile>
 export function local(p: Profile, v: Video, once = false): Result | undefined {
   if (once) return { status: 'safe', reason: 'Izin sekali' }
   if (p.videos.includes(v.id) || p.block.includes(v.channel))
-    return { status: 'block', reason: 'Blokir manual', manualBlock: true }
+    return { status: 'block', reason: 'Blokir manual' }
   if (p.allow.includes(v.channel))
     return { status: 'safe', reason: 'Izin channel' }
   if (p.auto.includes(v.channel))
@@ -210,4 +210,61 @@ export function dailyTokens(
     input: today.input + count(usage?.input_tokens),
     output: today.output + count(usage?.output_tokens),
   }
+}
+
+export const defaultLimits = {
+  parallel: 2,
+  minute: 10,
+  day: 500,
+  tokens: 250000,
+  pause: 5,
+}
+export type Limits = typeof defaultLimits
+export const limitFields = [
+  ['parallel', 'Permintaan bersamaan', 10],
+  ['minute', 'Permintaan per 60 detik', 1000],
+  ['day', 'Permintaan per hari', 1000000],
+  ['tokens', 'Token per hari', 1000000000],
+  ['pause', 'Jeda saat kuota habis (menit)', 1440],
+] as const
+export function readLimits(values: Limits): Limits {
+  const limits = { ...defaultLimits }
+  for (const [name, label, max] of limitFields) {
+    const value = values?.[name]
+    if (!Number.isInteger(value) || value < 1 || value > max)
+      throw Error(label + ' harus antara 1 dan ' + max)
+    limits[name] = value
+  }
+  return limits
+}
+export type Usage = {
+  day: string
+  requests: number
+  tokens: number
+  recent: number[]
+  pauseUntil: number
+}
+export function usageAt(previous: Usage | undefined, now: number): Usage {
+  const day = new Date(now).toDateString()
+  return {
+    day,
+    requests: previous?.day === day ? previous.requests : 0,
+    tokens: previous?.day === day ? previous.tokens : 0,
+    recent: previous?.recent.filter((time) => time > now - 60000) ?? [],
+    pauseUntil: previous?.pauseUntil ?? 0,
+  }
+}
+export function budgetStop(usage: Usage, limits: Limits, now: number) {
+  const midnight = new Date(now).setHours(24, 0, 0, 0)
+  if (usage.tokens >= limits.tokens)
+    return { reason: 'Batas token harian', retry: midnight }
+  if (usage.requests >= limits.day)
+    return { reason: 'Batas permintaan harian', retry: midnight }
+  if (usage.pauseUntil > now)
+    return { reason: 'Batas kuota JEV', retry: usage.pauseUntil }
+  if (usage.recent.length >= limits.minute)
+    return {
+      reason: 'Batas permintaan per menit',
+      retry: usage.recent[usage.recent.length - limits.minute] + 60000,
+    }
 }

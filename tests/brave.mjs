@@ -24,7 +24,7 @@ try {
   await page.locator('input[type=password]').first().fill('987654')
   await page.getByText('Mulai perlindungan').click()
   await page.getByText('Ringkasan keluarga').waitFor()
-  await page.screenshot({ path: '/tmp/dashboard.png' })
+  await page.screenshot({ path: '/tmp/dashboard.png', fullPage: true })
   const send = (type, data = {}) =>
     page.evaluate((msg) => chrome.runtime.sendMessage(msg), { type, ...data })
   const state = await send('state')
@@ -67,6 +67,10 @@ try {
     const tile = yt.locator('ytd-rich-item-renderer')
     await tile.waitFor({ state: 'visible' })
     assert.ok((await send('login', { pin: '987654' })).admin)
+    await send('rule', {
+      video: { ...video, channel: '@lain' },
+      action: 'allow',
+    })
     const blockButton = tile.getByRole('button', { name: 'Blokir video' })
     await blockButton.waitFor()
     await tile.evaluate((el) => {
@@ -146,8 +150,35 @@ try {
       .locator('ytd-watch-flexy')
       .evaluate((el) => el.setAttribute('video-id', 'ABC123abcd7'))
     await yt.locator('html[data-ta-play]').waitFor()
+    await yt.evaluate(() => {
+      window.playbackChanges = 0
+      new MutationObserver((events) => {
+        window.playbackChanges += events.length
+      }).observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-ta-play'],
+      })
+    })
     await send('login', { pin: '987654' })
-    await yt.getByRole('button', { name: 'Blokir video' }).click()
+    const tools = yt.getByRole('button', { name: 'Blokir video' })
+    await tools.waitFor()
+    await sw.evaluate(() =>
+      chrome.storage.session.set({ expires: Date.now() - 1 }),
+    )
+    await tools.waitFor({ state: 'detached', timeout: 20000 })
+    assert.equal((await send('state')).admin, false)
+    await send('login', { pin: '987654' })
+    await tools.waitFor()
+    await send('lock')
+    await tools.waitFor({ state: 'detached' })
+    assert.equal(
+      await yt.evaluate(() => window.playbackChanges),
+      0,
+      'Sesi dashboard tidak menyentuh pemutaran yang diizinkan',
+    )
+    assert.ok((await send('rule', { video, action: 'block' })).error)
+    await send('login', { pin: '987654' })
+    await tools.click()
     await yt.locator('[data-ta-notice]').waitFor()
     await send('lock')
     await yt.locator('html[data-ta-play]').waitFor({ state: 'detached' })
@@ -173,16 +204,32 @@ try {
       ).ok,
     )
     await yt.locator('html[data-ta-play]').waitFor()
+    await send('login', { pin: '987654' })
+    await send('lock')
+    await yt.waitForTimeout(250)
+    assert.equal(
+      await yt.locator('html').getAttribute('data-ta-play'),
+      '',
+      'Izin sekali tetap berlaku setelah dashboard terkunci',
+    )
     await yt.reload()
     await yt.waitForTimeout(250)
     assert.equal(await yt.locator('html').getAttribute('data-ta-play'), null)
     await send('login', { pin: '987654' })
+    await yt.locator('[data-ta-notice]').waitFor()
     await send('rule', { video, action: 'removeVideo' })
     await send('rule', { video, action: 'remove' })
+    await yt.locator('[data-ta-notice]').waitFor()
+    assert.equal(
+      await yt.locator('html').getAttribute('data-ta-play'),
+      null,
+      'Dashboard terbuka tidak mengizinkan video yang belum dinilai',
+    )
     await sw.evaluate(() => {
       self.calls = 0
       self.fetch = async (_, opts) => {
         self.calls++
+        if (self.calls === 1) await new Promise((r) => setTimeout(r, 120))
         self.auth = new Headers(opts.headers).get('Authorization')
         if (self.requireAuth && !self.auth)
           return Response.json(
@@ -205,9 +252,38 @@ try {
       }
     })
     assert.equal((await send('state')).configured, false)
+    const defaults = {
+      parallel: 2,
+      minute: 10,
+      day: 500,
+      tokens: 250000,
+      pause: 5,
+    }
+    assert.deepEqual((await send('state')).limits, defaults)
+    await page.reload()
+    await page.getByRole('button', { name: 'Atur batas' }).click()
+    await page.getByLabel('Permintaan per 60 detik', { exact: true }).fill('1')
+    await page.getByRole('button', { name: 'Simpan batas' }).click()
+    await page.getByText('Batas penggunaan disimpan').waitFor()
+    assert.equal((await send('state')).limits.minute, 1)
+    await send('rule', { video, action: 'allow' })
     const free = await send('api', { key: '', model: 'jev-1.13-free' })
     assert.equal(free.configured, true, 'Free dapat diaktifkan tanpa key')
-    assert.equal((await send('test')).api, 'Terhubung')
+    const results = await Promise.all([send('test'), send('test')])
+    assert.equal(
+      results.filter((r) => r.error?.includes('per menit')).length,
+      1,
+    )
+    const first = results.find((r) => !r.error)
+    assert.equal(first.usage.requests, 1)
+    assert.equal(first.usage.tokens, 341)
+    assert.match((await send('test')).error, /per menit/)
+    await send('limits', { limits: { ...defaults, day: 1 } })
+    assert.match((await send('test')).error, /permintaan harian/)
+    await send('limits', { limits: { ...defaults, tokens: 341 } })
+    assert.match((await send('test')).error, /token harian/)
+    assert.equal(await sw.evaluate(() => self.calls), 1)
+    await send('limits', { limits: defaults })
     assert.equal(await sw.evaluate(() => self.auth), null)
     assert.match(
       (await send('api', { key: '', model: 'jev-1.13' })).error,
@@ -229,6 +305,7 @@ try {
     await send('api', { model: 'jev-1.13-free', key: '' })
     assert.equal((await send('test')).api, 'Terhubung')
     assert.equal(await sw.evaluate(() => self.auth), null)
+    await send('rule', { video, action: 'remove' })
     await send('lock')
     const change = async (id, title) => {
       await yt.evaluate(
@@ -287,6 +364,13 @@ try {
     await send('login', { pin: '987654' })
     const second = await send('add', { name: 'Profil lain', age: 9 })
     assert.equal(second.tokens.input + second.tokens.output, 0)
+    assert.equal(second.usage.requests, await sw.evaluate(() => self.calls))
+    assert.equal(
+      second.usage.tokens,
+      341 * (await sw.evaluate(() => self.successes)),
+    )
+    assert.match((await send('test')).error, /kuota/)
+    assert.equal(await sw.evaluate(() => self.calls), second.usage.requests)
     console.log(
       'PASS Brave MV3 • token JEV • PIN • SPA • izin sekali • JEV simulasi • cache • blokir otomatis • kuota',
     )

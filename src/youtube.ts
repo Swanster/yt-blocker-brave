@@ -6,7 +6,7 @@ const send = (type: string, data = {}) =>
     .sendMessage({ type, ...data })
     .catch(() => ({ error: 'Ekstensi terputus' }))
 const root = () => document.documentElement
-let parentMode = false,
+let canManage = false,
   active = '',
   theme = 'system',
   generation = 0,
@@ -62,9 +62,21 @@ function meta(el: Element, id: string, watch = false): Video {
     ),
   }
 }
+const targets = new WeakMap<Element, { v: Video; r: Result }>()
+function updateControls(enabled: boolean) {
+  canManage = enabled
+  document.querySelectorAll('[data-ta-tools]').forEach((el) => el.remove())
+  if (!enabled) return
+  for (const el of document.querySelectorAll('[data-ta-manage]')) {
+    const target = targets.get(el)
+    if (target) controls(el, target.v, target.r)
+  }
+}
 function controls(el: Element, v: Video, r: Result) {
+  targets.set(el, { v, r })
+  el.setAttribute('data-ta-manage', '')
   el.querySelector('[data-ta-tools]')?.remove()
-  if (!parentMode) return
+  if (!canManage) return
   const bar = document.createElement('div')
   bar.dataset.taTools = ''
   bar.textContent = r.reason
@@ -110,7 +122,7 @@ async function tile(el: HTMLElement) {
       },
       Math.max(1000, r.retry - Date.now() + 100),
     )
-  if ((parentMode && !r.manualBlock) || r.status === 'safe') {
+  if (r.status === 'safe') {
     el.dataset.taShow = ''
     controls(el, v, r)
   } else el.dataset.taHidden = ''
@@ -215,16 +227,15 @@ async function watch(id: string) {
   if (key === watchKey) return
   watchKey = key
   stop()
-  if (!parentMode) notice(true)
+  notice(true)
   const r = await send('check', { video: v })
   if (key !== watchKey || id !== idFrom(location.href) || once) return
-  if (parentMode && !r.manualBlock) {
+  if (r.status === 'safe') {
     if (el) controls(el, v, r)
     permit(id)
-  } else if (r.status === 'safe') permit(id)
-  else {
+  } else {
     notice(false)
-    if (r.retry && overlay) overlay.dataset.retry = '1'
+    if (r.retry && overlay) overlay.dataset.retry = String(r.retry)
   }
 }
 function scan() {
@@ -267,10 +278,8 @@ function scan() {
           header.getAttribute('data-ta-channel') !== generation + channel
         )
           return
-        if (parentMode && !r.manualBlock) controls(header, v, r)
-        else if (r.status === 'block') {
-          notice(false)
-        }
+        if (r.status === 'block') notice(false)
+        else controls(header, v, r)
       })
     }
   }
@@ -295,7 +304,10 @@ function schedule() {
 async function refresh() {
   const n = ++generation
   reset()
-  parentMode = false
+  canManage = false
+  document
+    .querySelectorAll('[data-ta-manage]')
+    .forEach((el) => el.removeAttribute('data-ta-manage'))
   document.querySelectorAll('[data-ta-show],[data-ta-hidden]').forEach((el) => {
     el.removeAttribute('data-ta-show')
     el.removeAttribute('data-ta-hidden')
@@ -303,13 +315,17 @@ async function refresh() {
   document.querySelectorAll('[data-ta-tools]').forEach((el) => el.remove())
   const mode = await send('mode')
   if (n !== generation) return
-  parentMode = !!mode.admin
+  canManage = !!mode.admin
   active = mode.active
   theme = mode.theme
   generation++
   schedule()
 }
 chrome.runtime.onMessage.addListener((m, _, reply) => {
+  if (m.type === 'controls') {
+    void send('mode').then((mode) => updateControls(!!mode.admin))
+    return
+  }
   if (m.type === 'refresh' && m.channel) {
     for (const el of document.querySelectorAll<HTMLElement>(tiles))
       if (channels.get(el) === m.channel) {
@@ -376,8 +392,13 @@ new MutationObserver(schedule).observe(document, {
   attributeFilter: ['href', 'video-id', 'is-active'],
 })
 setInterval(async () => {
-  if (parentMode && !(await send('mode')).admin) void refresh()
-  if (overlay && currentVideo && !once && overlay.dataset.retry) {
+  if (canManage && !(await send('mode')).admin) updateControls(false)
+  if (
+    overlay &&
+    currentVideo &&
+    !once &&
+    Number(overlay.dataset.retry) <= Date.now()
+  ) {
     watchKey = ''
     schedule()
   }

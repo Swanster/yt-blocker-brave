@@ -9,7 +9,7 @@ Ekstensi Manifest V3 untuk YouTube biasa di Brave desktop. Data setiap instalasi
 3. Pilih folder yang berisi `manifest.json`. Sematkan ikon TontonAman di bilah Brave.
 4. Buka ikon ekstensi, buat profil anak dengan usia 1–17 tahun dan PIN orang tua 4–12 angka. Gunakan PIN yang unik dan simpan dengan aman. Aplikasi tidak menyediakan pemulihan PIN.
 5. Buka **Dashboard orang tua**. Sesuaikan **Filter tontonan** dan daftar aturan. Muat ulang tab YouTube yang sudah terbuka.
-6. Pilih **Kunci sekarang** sebelum anak memakai perangkat. Mode orang tua membuka akses tontonan di seluruh tab YouTube dalam profil Brave yang sama. Mode ini terkunci otomatis setelah sekitar 10 menit tanpa aktivitas kontrol orang tua atau saat sesi browser berakhir.
+6. Pilih **Kunci sekarang** sebelum anak memakai perangkat. PIN membuka dashboard dan kontrol pengaturan. Setelah 10 menit tanpa aktivitas pengelolaan atau saat sesi browser berakhir, akses pengaturan terkunci. Membuka atau mengunci dashboard tidak mengubah filter profil, menjeda tontonan yang diizinkan, atau membatalkan izin sekali menonton.
 
 ## Konfigurasi JEV
 
@@ -17,7 +17,23 @@ Buka **Koneksi JEV**, pilih **jev-1.13-free** dan biarkan kolom API key kosong, 
 
 Service worker mengirim judul, nama channel, cuplikan deskripsi yang tersedia, usia dan aturan AI ke `https://opencode.ai/inference/systemone/v1/systemone`. Jangan isi instruksi dengan informasi pribadi. API key disimpan lokal di profil Brave, tanpa enkripsi tambahan. PIN disimpan sebagai hasil PBKDF2 dengan salt acak. Jangan bagikan profil Brave atau file cadangan secara publik.
 
-Sebelum koneksi diaktifkan, hanya izin manual dan hasil aman yang masih cocok dapat membuka video. Jika JEV mengembalikan HTTP 402/429, permintaan otomatis dijeda lima menit. Gangguan lain memicu jeda 30 detik. Klik **Tes koneksi tersimpan** untuk mencoba kembali. Hasil aman dengan confidence di bawah 0,75 dianggap meragukan. Nilai tersebut merupakan ambang aplikasi dan bukan jaminan keamanan.
+Sebelum koneksi diaktifkan, hanya izin manual dan hasil aman yang masih cocok dapat membuka video. Jika JEV mengembalikan HTTP 402/429, semua permintaan dijeda sesuai pengaturan, dengan nilai awal lima menit. Gangguan lain memicu jeda 30 detik. Klik **Tes koneksi tersimpan** untuk mencoba kembali. Hasil aman dengan confidence di bawah 0,75 dianggap meragukan. Nilai tersebut merupakan ambang aplikasi dan bukan jaminan keamanan.
+
+## Anggaran JEV
+
+Pilih **Ringkasan → Atur batas** atau **Koneksi JEV**, ubah angka lalu klik **Simpan batas**. Batas ini berlaku untuk semua profil dan tab dalam satu instalasi ekstensi. Batas resmi penyedia bisa berbeda.
+
+| Pengaturan | Nilai awal |
+| --- | ---: |
+| Permintaan bersamaan | 2 |
+| Permintaan dalam 60 detik terakhir | 10 |
+| Permintaan per hari | 500 |
+| Token masuk dan keluar per hari | 250.000 |
+| Jeda setelah HTTP 402 atau 429 | 5 menit |
+
+Penghitung bersama mulai mencatat sejak versi 1.0.6. Setiap permintaan keluar termasuk tes koneksi dan percobaan yang gagal memakai satu jatah. Cache dan aturan lokal tetap berjalan tanpa mengurangi jatah. Saat batas tercapai, pemeriksaan baru ditahan sampai tersedia jatah. Dashboard menampilkan waktu pemeriksaan berikutnya. Batas harian direset tengah malam waktu lokal, sementara batas 60 detik tetap bergulir. Mengganti profil atau memulai ulang Brave tidak menghapus pemakaian.
+
+Hanya token yang dilaporkan JEV yang terhitung. Permintaan yang sudah dikirim bisa membuat pemakaian melewati batas sebelum respons diterima. Anggaran lokal tidak menjamin batas biaya. Pengaturan dan hitungan perangkat tidak disertakan dalam ekspor JSON.
 
 ## Pemakaian
 

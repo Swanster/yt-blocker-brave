@@ -9,6 +9,10 @@ import {
   cacheKey,
   interpret,
   dailyTokens,
+  defaultLimits,
+  usageAt,
+  budgetStop,
+  readLimits,
 } from '../src/core.ts'
 const v = {
   id: 'ABC123abcd7',
@@ -96,8 +100,7 @@ test('channel yang diblokir ditolak tanpa metadata video', () => {
   const p = profile('A', 8)
   p.block = [v.channel]
   assert.equal(local(p, { ...v, id: '' })?.status, 'block')
-  assert.equal(local(p, v)?.manualBlock, true)
-  assert.equal(local(p, { ...v, id: '' })?.manualBlock, true)
+  assert.equal(local(p, v)?.status, 'block')
 })
 test('JEV meragukan dan respons rusak ditahan', () => {
   assert.equal(
@@ -132,4 +135,30 @@ test('token JEV terakumulasi per hari dan mengabaikan data tidak valid', () => {
     input: 0,
     output: 0,
   })
+})
+
+test('anggaran perangkat menggunakan 60 detik bergulir, termasuk lintas tengah malam', () => {
+  const now = new Date(2026, 11, 27, 23, 59, 55).getTime()
+  const usage = usageAt(undefined, now)
+  usage.recent = [now - 60000, now - 10000, now]
+  usage.requests = 500
+  usage.tokens = 250000
+  assert.match(budgetStop(usage, defaultLimits, now)?.reason ?? '', /token/)
+  usage.tokens = 0
+  assert.match(budgetStop(usage, defaultLimits, now)?.reason ?? '', /harian/)
+  const next = usageAt(usage, now + 6000)
+  assert.equal(next.requests + next.tokens, 0)
+  assert.equal(next.recent.length, 2)
+  const limits = { ...defaultLimits, minute: 1 }
+  assert.equal(budgetStop(next, limits, now + 6000)?.retry, now + 60000)
+  assert.equal(
+    budgetStop(usageAt(next, now + 60000), limits, now + 60000),
+    undefined,
+  )
+})
+test('konfigurasi anggaran menolak nilai tidak valid', () => {
+  assert.deepEqual(readLimits(defaultLimits), defaultLimits)
+  for (const n of [0, -1, 1.1, '4', Infinity])
+    assert.throws(() => readLimits({ ...defaultLimits, minute: n }))
+  assert.throws(() => readLimits({ ...defaultLimits, parallel: 100 }))
 })

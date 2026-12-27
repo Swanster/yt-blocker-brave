@@ -26,6 +26,9 @@ import {
   type Profile,
   type Video,
   type Tokens,
+  type Limits,
+  type Usage,
+  limitFields,
 } from './core'
 import './style.css'
 const popup = location.search === '?popup'
@@ -70,6 +73,9 @@ type View = {
   active: string
   history: Entry[]
   tokens: Tokens
+  limits: Limits
+  usage: Usage
+  stop?: { reason: string; retry: number }
 }
 type Context = { tab: number; token: string; video: Video; blocked: boolean }
 const send = (type: string, data = {}) =>
@@ -229,6 +235,23 @@ function App() {
       Dashboard orang tua <ArrowUpRight />
     </button>
   )
+  const approval = ctx?.blocked && (
+    <form
+      className="stack"
+      onSubmit={form((f) =>
+        run('once', {
+          pin: f.get('pin'),
+          tab: ctx.tab,
+          id: ctx.video.id,
+          token: ctx.token,
+        }),
+      )}
+    >
+      <b>Izin sekali untuk {ctx.video.title || ctx.video.id}</b>
+      {pin}
+      <button>Izinkan sekali</button>
+    </form>
+  )
   if (!p)
     return (
       <div className={popup ? 'popup' : 'gate'}>
@@ -260,34 +283,19 @@ function App() {
                 <p>Perlindungan aktif</p>
               </div>
               {status}
-              {ctx?.blocked && (
-                <b>Izin sekali untuk {ctx.video.title || ctx.video.id}</b>
+              {popup ? (
+                approval
+              ) : (
+                <form
+                  className="stack"
+                  onSubmit={form((f) => run('login', { pin: f.get('pin') }))}
+                >
+                  {pin}
+                  <button>
+                    <LockKeyhole /> Buka dashboard
+                  </button>
+                </form>
               )}
-              <form
-                className="stack"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  const value = new FormData(e.currentTarget).get('pin')
-                  if (
-                    ctx?.blocked &&
-                    (e.nativeEvent as SubmitEvent).submitter?.id !== 'login'
-                  )
-                    void run('once', {
-                      pin: value,
-                      tab: ctx.tab,
-                      id: ctx.video.id,
-                      token: ctx.token,
-                    })
-                  else void run('login', { pin: value })
-                  e.currentTarget.reset()
-                }}
-              >
-                {pin}
-                {ctx?.blocked && <button>Izinkan sekali</button>}
-                <button id="login" className={ctx?.blocked ? 'soft' : ''}>
-                  <LockKeyhole /> Buka mode orang tua
-                </button>
-              </form>
               {popup && open}
             </>
           )}
@@ -336,6 +344,7 @@ function App() {
             {today.length} aktivitas hari ini ·{' '}
             {today.filter((h) => h.status === 'block').length} diblokir
           </b>
+          {approval}
           {ctx?.video.channel && (
             <>
               <p>{ctx.video.channel}</p>
@@ -418,6 +427,53 @@ function App() {
         required
       />
     </label>
+  )
+  const budget = (
+    <section className="panel stack" aria-label="Anggaran JEV">
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <h2>Anggaran JEV · Semua profil</h2>
+        {page === 0 && (
+          <button className="plain" onClick={() => jump(5)}>
+            Atur batas <ChevronRight />
+          </button>
+        )}
+      </div>
+      <div className="stats">
+        {(
+          [
+            ['60 detik terakhir', s.usage.recent.length, s.limits.minute],
+            ['Permintaan hari ini', s.usage.requests, s.limits.day],
+            ['Token hari ini', s.usage.tokens, s.limits.tokens],
+          ] as const
+        ).map(([label, n, max]) => (
+          <div key={label}>
+            <small>{label}</small>
+            <div>
+              <b>{n.toLocaleString('id-ID')}</b> / {max.toLocaleString('id-ID')}
+            </div>
+            <progress
+              aria-label={label}
+              className="w-full h-2"
+              style={{ accentColor: n >= max ? '#c45252' : '#279781' }}
+              value={Math.min(n, max)}
+              max={max}
+            />
+          </div>
+        ))}
+      </div>
+      {s.stop && (
+        <div className="pill peach">
+          {s.stop.reason} · Periksa lagi pada{' '}
+          {new Date(s.stop.retry).toLocaleString('id-ID', {
+            day: 'numeric',
+            month: 'short',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })}
+        </div>
+      )}
+    </section>
   )
   return (
     <div className="shell">
@@ -522,6 +578,7 @@ function App() {
                   </div>
                 </div>
               </section>
+              {budget}
               <div className="columns">
                 <section className="panel">
                   <h2>Aktivitas 7 hari</h2>
@@ -740,86 +797,122 @@ function App() {
             <section className="panel">{entries(history)}</section>
           )}
           {page === 5 && (
-            <form
-              className="panel stack"
-              onSubmit={(event) => {
-                event.preventDefault()
-                const f = new FormData(event.currentTarget)
-                const input = event.currentTarget.elements.namedItem(
-                  'key',
-                ) as HTMLInputElement
-                input.value = ''
-                void run(
-                  'api',
-                  { model: f.get('model'), key: f.get('key') },
-                  'Konfigurasi disimpan',
-                )
-              }}
-            >
-              {status}
-              <h2>OpenCode · System One</h2>
-              <p>
-                TontonAman v{chrome.runtime.getManifest().version} ·{' '}
-                {s.configured
-                  ? 'Tersimpan: ' +
-                    s.model +
-                    ' · ' +
-                    (s.hasKey ? 'dengan API key' : 'tanpa API key')
-                  : 'Koneksi belum disimpan'}
-              </p>
-              <p>
-                JEV menerima judul, nama channel, cuplikan deskripsi, usia dan
-                aturan filter. Hindari data pribadi dalam instruksi. Model
-                selain versi Free dapat dikenai biaya.
-              </p>
-              <label>
-                API key (opsional untuk Free)
-                <input
-                  type="password"
-                  name="key"
-                  autoComplete="off"
-                  placeholder={
-                    s.hasKey && s.model !== 'jev-1.13-free'
-                      ? 'Tersimpan · kosongkan jika tetap'
-                      : 'Kosongkan untuk versi Free'
-                  }
-                />
-              </label>
-              <label>
-                Model
-                <select name="model" defaultValue={s.model}>
-                  {models.map((x) => (
-                    <option key={x}>{x}</option>
+            <>
+              {budget}
+              <form
+                className="panel stack"
+                onSubmit={form((f) =>
+                  run(
+                    'limits',
+                    {
+                      limits: Object.fromEntries(
+                        limitFields.map(([key]) => [key, Number(f.get(key))]),
+                      ),
+                    },
+                    'Batas penggunaan disimpan',
+                  ),
+                )}
+              >
+                <h2>Batas penggunaan perangkat</h2>
+                <p>
+                  Semua profil dan tes koneksi memakai anggaran yang sama. Batas
+                  harian direset tengah malam waktu setempat. Cache dan aturan
+                  manual tetap tersedia.
+                </p>
+                <div className="columns">
+                  {limitFields.map(([name, label, max]) => (
+                    <div key={name}>
+                      {num(label, name, s.limits[name], max)}
+                    </div>
                   ))}
-                </select>
-              </label>
-              <p>
-                Untuk Free, simpan dengan kolom kosong agar koneksi tanpa key.
-                Jika OpenCode menolak akses anonim, masukkan API key OpenCode
-                dan simpan kembali. Model tetap Free.
-              </p>
-              <div className="flex flex-wrap gap-3">
-                <button>Simpan koneksi</button>
-                <button
-                  type="button"
-                  className="soft"
-                  onClick={(event) => {
-                    const form = event.currentTarget.form!
-                    const values = new FormData(form)
-                    if (
-                      values.get('model') !== s.model ||
-                      String(values.get('key')).trim()
-                    ) {
-                      msg('Simpan perubahan koneksi sebelum mengetes.')
-                      return
+                </div>
+                <p>
+                  JEV melaporkan token setelah merespons. Permintaan yang sedang
+                  berjalan dapat melewati batas token.
+                </p>
+                <button>Simpan batas</button>
+              </form>
+              <form
+                className="panel stack"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  const f = new FormData(event.currentTarget)
+                  const input = event.currentTarget.elements.namedItem(
+                    'key',
+                  ) as HTMLInputElement
+                  input.value = ''
+                  void run(
+                    'api',
+                    { model: f.get('model'), key: f.get('key') },
+                    'Konfigurasi disimpan',
+                  )
+                }}
+              >
+                {status}
+                <h2>OpenCode · System One</h2>
+                <p>
+                  TontonAman v{chrome.runtime.getManifest().version} ·{' '}
+                  {s.configured
+                    ? 'Tersimpan: ' +
+                      s.model +
+                      ' · ' +
+                      (s.hasKey ? 'dengan API key' : 'tanpa API key')
+                    : 'Koneksi belum disimpan'}
+                </p>
+                <p>
+                  JEV menerima judul, nama channel, cuplikan deskripsi, usia dan
+                  aturan filter. Hindari data pribadi dalam instruksi. Model
+                  selain versi Free dapat dikenai biaya.
+                </p>
+                <label>
+                  API key (opsional untuk Free)
+                  <input
+                    type="password"
+                    name="key"
+                    autoComplete="off"
+                    placeholder={
+                      s.hasKey && s.model !== 'jev-1.13-free'
+                        ? 'Tersimpan · kosongkan jika tetap'
+                        : 'Kosongkan untuk versi Free'
                     }
-                    void run('test', {}, 'Koneksi berhasil')
-                  }}
-                >
-                  Tes koneksi tersimpan
-                </button>
-              </div>
-            </form>
+                  />
+                </label>
+                <label>
+                  Model
+                  <select name="model" defaultValue={s.model}>
+                    {models.map((x) => (
+                      <option key={x}>{x}</option>
+                    ))}
+                  </select>
+                </label>
+                <p>
+                  Untuk Free, simpan dengan kolom kosong agar koneksi tanpa key.
+                  Jika OpenCode menolak akses anonim, masukkan API key OpenCode
+                  dan simpan kembali. Model tetap Free.
+                </p>
+                <div className="flex flex-wrap gap-3">
+                  <button>Simpan koneksi</button>
+                  <button
+                    type="button"
+                    className="soft"
+                    onClick={(event) => {
+                      const form = event.currentTarget.form!
+                      const values = new FormData(form)
+                      if (
+                        values.get('model') !== s.model ||
+                        String(values.get('key')).trim()
+                      ) {
+                        msg('Simpan perubahan koneksi sebelum mengetes.')
+                        return
+                      }
+                      void run('test', {}, 'Koneksi berhasil')
+                    }}
+                  >
+                    Tes koneksi tersimpan
+                  </button>
+                </div>
+              </form>
+            </>
           )}
           {page === 6 && (
             <section className="panel stack">

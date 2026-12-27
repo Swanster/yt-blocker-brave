@@ -8,6 +8,12 @@ import {
   cacheKey,
   interpret,
   dailyTokens,
+  defaultLimits,
+  usageAt,
+  budgetStop,
+  readLimits,
+  type Limits,
+  type Usage,
   validChannel,
   validVideo,
   type Profile,
@@ -28,6 +34,7 @@ type State = {
   theme: string
   model: string
   key: string
+  limits: Limits
   freeEnabled?: boolean
   freeKey?: string
   salt: string
@@ -40,10 +47,11 @@ type State = {
 }
 const storage = chrome.storage.local,
   session = chrome.storage.session
-const ready = (async () => {
+const ready: Promise<State> = (async () => {
   await storage.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })
   const { state } = await storage.get('state')
-  return (state ?? {
+  return {
+    limits: defaultLimits,
     profiles: [],
     active: '',
     theme: 'system',
@@ -56,7 +64,8 @@ const ready = (async () => {
     history: [],
     api: 'Belum terhubung',
     retry: 0,
-  }) as State
+    ...(state as Partial<State>),
+  } satisfies State
 })()
 let chain = Promise.resolve()
 function serial<T>(fn: (s: State) => Promise<T>) {
@@ -72,13 +81,16 @@ const admin = async () =>
   Number((await session.get('expires')).expires) > Date.now()
 const touch = () => session.set({ expires: Date.now() + 600000 })
 let revision = 0
-async function refresh(channel?: string) {
-  if (!channel) revision++
+async function refresh(channel?: string, controlsOnly = false) {
+  if (!channel && !controlsOnly) revision++
   const tabs = await chrome.tabs.query({ url: 'https://www.youtube.com/*' })
   for (const t of tabs)
     if (t.id)
       chrome.tabs
-        .sendMessage(t.id, { type: 'refresh', channel })
+        .sendMessage(t.id, {
+          type: controlsOnly ? 'controls' : 'refresh',
+          channel,
+        })
         .catch(() => {})
 }
 async function save(s: State, notify: boolean | string = false) {
@@ -132,21 +144,41 @@ async function verify(s: State, pin: string) {
 const isFree = (model: string) => model === 'jev-1.13-free'
 const apiKey = (s: State) => (isFree(s.model) ? s.freeKey : s.key)
 const configured = (s: State) => !!s.key || (isFree(s.model) && !!s.freeEnabled)
-async function tokensFor(
-  profileId: string,
-  usage?: Parameters<typeof dailyTokens>[2],
-) {
+async function deviceUsage() {
+  const { usage } = await storage.get('usage')
+  return usageAt(usage as Usage | undefined, Date.now())
+}
+async function tokensFor(profileId: string) {
   const key = 'tokens:' + profileId
-  const totals = dailyTokens(
+  return dailyTokens(
     (await storage.get(key))[key] as Tokens | undefined,
     new Date().toDateString(),
-    usage,
   )
-  if (usage) await storage.set({ [key]: totals })
-  return totals
+}
+class Paused extends Error {
+  retry: number
+  constructor(reason: string, retry: number) {
+    super(reason)
+    this.retry = retry
+  }
+}
+async function reserve(start: number, test: boolean) {
+  await serial(async (state) => {
+    if (start !== revision) throw new Paused('Aturan berubah', 0)
+    const usage = await deviceUsage()
+    const now = Date.now()
+    if (!test && state.retry > now) throw new Paused(state.api, state.retry)
+    const stop = budgetStop(usage, state.limits, now)
+    if (stop) throw new Paused(stop.reason, stop.retry)
+    usage.requests++
+    usage.recent.push(now)
+    await storage.set({ usage })
+  })
 }
 async function view(s: State) {
   const open = await admin()
+  const usage = await deviceUsage()
+  const stop = budgetStop(usage, s.limits, Date.now())
   const p = current(s)
   return {
     admin: open,
@@ -154,7 +186,11 @@ async function view(s: State) {
     name: p?.name,
     age: p?.age,
     theme: s.theme,
-    api: s.api,
+    api:
+      stop?.reason ??
+      (s.api === 'Batas kuota JEV' && Date.now() >= s.retry
+        ? 'Siap mencoba lagi'
+        : s.api),
     configured: configured(s),
     hasKey: !!apiKey(s),
     model: s.model,
@@ -164,6 +200,9 @@ async function view(s: State) {
           active: s.active,
           history: s.history,
           tokens: await tokensFor(s.active),
+          limits: s.limits,
+          usage,
+          stop,
         }
       : {}),
   }
@@ -185,7 +224,8 @@ async function cache(key: string, value?: Result) {
     req.onerror = () => reject(req.error)
   })
 }
-async function jev(s: State, p: Profile, v: Video) {
+async function jev(s: State, p: Profile, v: Video, start: number) {
+  await reserve(start, !v.id)
   const key = apiKey(s)
   const profileId = s.active
   const response = await fetch(
@@ -226,6 +266,17 @@ async function jev(s: State, p: Profile, v: Video) {
       }),
     },
   )
+  if (response.status === 429 || response.status === 402) {
+    await serial(async (state) => {
+      const usage = await deviceUsage()
+      usage.pauseUntil = Math.max(
+        usage.pauseUntil,
+        Date.now() + state.limits.pause * 60000,
+      )
+      await storage.set({ usage })
+    })
+    throw Error('Batas kuota JEV')
+  }
   if (response.status === 401) {
     throw Error(
       key
@@ -233,28 +284,41 @@ async function jev(s: State, p: Profile, v: Video) {
         : 'JEV HTTP 401 · Akses tanpa API key ditolak. Coba key OpenCode untuk model Free.',
     )
   }
-  if (!response.ok)
-    throw Error(
-      [402, 429].includes(response.status)
-        ? 'Batas kuota JEV'
-        : 'JEV HTTP ' + response.status,
-    )
+  if (!response.ok) throw Error('JEV HTTP ' + response.status)
   const body = await response.json()
-  if (body?.usage) await serial(() => tokensFor(profileId, body.usage))
+  if (body?.usage)
+    await serial(async () => {
+      const usage = await deviceUsage()
+      const spent = dailyTokens(undefined, usage.day, body.usage)
+      usage.tokens += spent.input + spent.output
+      const profileTokens = dailyTokens(
+        await tokensFor(profileId),
+        usage.day,
+        body.usage,
+      )
+      await storage.set({ usage, ['tokens:' + profileId]: profileTokens })
+    })
   return interpret(body)
 }
 const pending = new Map<string, Promise<Result>>()
 const queue: (() => void)[] = []
 let busy = 0
-async function limit<T>(fn: () => Promise<T>) {
-  if (busy >= 2) await new Promise<void>((resolve) => queue.push(resolve))
-  else busy++
+function drain(s: State) {
+  while (queue.length && busy < s.limits.parallel) {
+    busy++
+    queue.shift()!()
+  }
+}
+async function limit<T>(s: State, fn: () => Promise<T>) {
+  await new Promise<void>((resolve) => {
+    queue.push(resolve)
+    drain(s)
+  })
   try {
     return await fn()
   } finally {
-    const next = queue.shift()
-    if (next) next()
-    else busy--
+    busy--
+    drain(s)
   }
 }
 const hold = (reason: string): Result => ({ status: 'hold', reason })
@@ -279,7 +343,7 @@ async function assess(s: State, v: Video) {
   const existing = pending.get(workKey)
   if (existing) return existing
   const start = revision
-  const work = limit(async () => {
+  const work = (async () => {
     if (start !== revision) return hold('Aturan berubah')
     const hit = await cache(key)
     let result = hit
@@ -287,8 +351,10 @@ async function assess(s: State, v: Video) {
       if (!configured(s)) return hold(s.api)
       if (Date.now() < s.retry) return { ...hold(s.api), retry: s.retry }
       try {
-        result = await jev(s, p, v)
+        result = await limit(s, () => jev(s, p, v, start))
       } catch (error) {
+        if (error instanceof Paused)
+          return { ...hold(error.message), retry: error.retry }
         const reason =
           error instanceof Error &&
           /^(JEV HTTP|Batas kuota|Respons JEV)/.test(error.message)
@@ -297,8 +363,9 @@ async function assess(s: State, v: Video) {
         return serial(async (state) => {
           if (start === revision) {
             state.api = reason
-            state.retry =
-              Date.now() + (reason.includes('kuota') ? 300000 : 30000)
+            state.retry = reason.includes('kuota')
+              ? (await deviceUsage()).pauseUntil
+              : Date.now() + 30000
             log(state, p, v, hold(reason), 'JEV')
             await save(state)
           }
@@ -325,7 +392,7 @@ async function assess(s: State, v: Video) {
       await save(state, live.auto.length !== before ? v.channel : false)
       return local(live, v) ?? verdict
     })
-  })
+  })()
   pending.set(workKey, work)
   try {
     return await work
@@ -377,23 +444,31 @@ async function handle(m: any, sender: chrome.runtime.MessageSender) {
     const settings = { ...s }
     let failure = ''
     try {
-      await limit(() =>
-        jev(settings, profile('Tes', 8), {
-          id: '',
-          title: 'Belajar berhitung',
-          name: 'Edukasi',
-          description: '',
-          channel: '',
-        }),
+      await limit(s, () =>
+        jev(
+          settings,
+          profile('Tes', 8),
+          {
+            id: '',
+            title: 'Belajar berhitung',
+            name: 'Edukasi',
+            description: '',
+            channel: '',
+          },
+          start,
+        ),
       )
     } catch (err) {
+      if (err instanceof Paused) throw err
       failure = err instanceof Error ? err.message : 'JEV tidak tersedia'
     }
     return serial(async (state) => {
       if (start !== revision) throw Error('Pengaturan berubah. Ulangi tes.')
       state.api = failure || 'Terhubung'
       state.retry = failure
-        ? Date.now() + (failure.includes('kuota') ? 300000 : 30000)
+        ? failure.includes('kuota')
+          ? (await deviceUsage()).pauseUntil
+          : Date.now() + 30000
         : 0
       await save(state, !failure)
       return { ...(await view(state)), error: failure }
@@ -474,6 +549,9 @@ async function handle(m: any, sender: chrome.runtime.MessageSender) {
           state.profiles[state.profiles.indexOf(p)] = next
           break
         }
+        case 'limits':
+          state.limits = readLimits(m.limits)
+          break
         case 'api':
           if (!models.includes(m.model)) throw Error('Model tidak valid')
           if (!isFree(m.model) && !m.key?.trim() && !state.key)
@@ -532,7 +610,10 @@ async function handle(m: any, sender: chrome.runtime.MessageSender) {
           throw Error('Perintah tidak dikenal')
       }
     }
-    await save(state, true)
+    if (m.type === 'login' || m.type === 'lock') {
+      await save(state)
+      await refresh(undefined, true)
+    } else await save(state, true)
     return ui ? view(state) : { ok: true }
   })
 }
